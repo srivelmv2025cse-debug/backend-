@@ -1,99 +1,95 @@
-const User = require("../models/user");
-const bcrypt = require("bcrypt");
+const { supabase } = require("../db/db");
+
 exports.createUser = async (req, res) => {
+  let authUserId;
   try {
-    const { email, name, password, status, role } = req.body;
+    const { email, name, password, status = true, role = "user" } = req.body;
     if (!email || !name || !password) {
-      return res.status(400).json({
-        success: false,
-        message: "Please provide all the required fields",
-      });
+      return res.status(400).json({ success: false, message: "Please provide all the required fields" });
     }
-    const hashedPassword = await bcrypt.hash(password, 10);
-    const createUser = await User.create({
+    if (!["admin", "user"].includes(role)) {
+      return res.status(400).json({ success: false, message: "Invalid role" });
+    }
+
+    const { data: authData, error: authError } = await supabase.auth.admin.createUser({
       email,
-      name,
-      password: hashedPassword,
-      status,
-      role,
+      password,
+      email_confirm: true,
+      user_metadata: { name },
     });
-    return res.status(200).json({
+    if (authError) throw authError;
+    authUserId = authData.user.id;
+
+    const { data: user, error } = await supabase
+      .from("users")
+      .insert({ id: authUserId, email, name, status, role })
+      .select("id, email, name, status, role, created_at")
+      .single();
+    if (error) throw error;
+    const { id, ...profile } = user;
+    return res.status(201).json({
       success: true,
       message: "User created successfully",
-      data: createUser,
+      data: { _id: id, ...profile },
     });
   } catch (err) {
-    console.log("Error", err);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    if (authUserId) await supabase.auth.admin.deleteUser(authUserId);
+    return res.status(400).json({ success: false, message: err.message });
   }
 };
-exports.getAllUsers = async (req, res) => {
+
+exports.getAllUsers = async (_req, res) => {
   try {
-    const getAllUsers = await User.find({ role: "user" });
+    const { data, error } = await supabase
+      .from("users")
+      .select("id, email, name, status, role, created_at")
+      .eq("role", "user")
+      .order("created_at", { ascending: false });
+    if (error) throw error;
     return res.status(200).json({
       success: true,
-      data: getAllUsers,
+      data: data.map(({ id, ...user }) => ({ _id: id, ...user })),
       message: "Users fetched successfully",
     });
-  } catch (e) {
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
   }
 };
+
 exports.blockUsers = async (req, res) => {
   try {
     const { userId } = req.body;
-    if (!userId) {
-      return res.status(400).json({
-        success: false,
-        message: "Please provide userId",
-      });
-    }
-    console.log("First place");
-    const checkUser = await User.findById(userId);
-
-    if (!checkUser) {
-      return res.status(404).json({
-        success: false,
-        message: "User not found",
-      });
-    }
-
-    const updateUser = await User.findByIdAndUpdate(
-      userId,
-      { status: !checkUser.status },
-      { new: true },
-    );
-    return res.status(200).json({
-      success: true,
-      message: "User updated successfully",
-    });
+    if (!userId) return res.status(400).json({ success: false, message: "Please provide userId" });
+    const { data: user, error: findError } = await supabase
+      .from("users")
+      .select("id, status")
+      .eq("id", userId)
+      .maybeSingle();
+    if (findError) throw findError;
+    if (!user) return res.status(404).json({ success: false, message: "User not found" });
+    const { error } = await supabase.from("users").update({ status: !user.status }).eq("id", userId);
+    if (error) throw error;
+    return res.status(200).json({ success: true, message: "User updated successfully" });
   } catch (err) {
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-      error: err,
-    });
+    return res.status(500).json({ success: false, message: err.message });
   }
 };
+
 exports.deleteUsers = async (req, res) => {
   try {
     const { id } = req.body;
-    const deleteUser = await User.findOneAndDelete(id);
-    return res.status(200).json({
-      success: true,
-      message: "User is deleted",
-    });
+    if (!id) return res.status(400).json({ success: false, message: "Please provide a user ID" });
+    const { data: profile, error: findError } = await supabase
+      .from("users")
+      .select("id")
+      .eq("id", id)
+      .maybeSingle();
+    if (findError) throw findError;
+    if (!profile) return res.status(404).json({ success: false, message: "User not found" });
+    const { error } = await supabase.auth.admin.deleteUser(id);
+    if (error) throw error;
+    return res.status(200).json({ success: true, message: "User is deleted" });
   } catch (err) {
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-      error: err,
-    });
+    return res.status(500).json({ success: false, message: err.message });
   }
 };

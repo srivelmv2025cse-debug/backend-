@@ -1,70 +1,44 @@
-const jwt = require("jsonwebtoken");
-const User = require("../models/user");
+const { supabase } = require("../db/db");
+
 exports.auth = async (req, res, next) => {
   try {
-    console.log("=>(HELLO)<=");
-    const token = req.cookies.pulseworks_token;
+    const token = req.cookies.pulseworks_token ||
+      req.headers.authorization?.replace(/^Bearer\s+/i, "");
     if (!token) {
-      return res.status(401).json({
-        success: false,
-        message: "Unauthorized access",
-      });
+      return res.status(401).json({ success: false, message: "Unauthorized access" });
     }
-    const p = jwt.verify(token, process.env.JWT_SECRET);
-    if (!p) {
-      return res.status(401).json({
-        success: false,
-        message: "Unauthorized access",
-      });
+
+    const { data: authData, error: authError } = await supabase.auth.getUser(token);
+    if (authError || !authData.user) {
+      return res.status(401).json({ success: false, message: "Invalid or expired token" });
     }
-    const user = await User.findById(p.id).select("-password");
-    if (!user) {
-      return res.status(401).json({
-        success: false,
-        message: "No user found",
-      });
+
+    const { data: user, error } = await supabase
+      .from("users")
+      .select("id, name, email, role, status")
+      .eq("id", authData.user.id)
+      .maybeSingle();
+    if (error) throw error;
+    if (!user || !user.status) {
+      return res.status(401).json({ success: false, message: "No active user found" });
     }
-    req.user = user;
-    next();
+    req.user = { ...user, _id: user.id };
+    return next();
   } catch (err) {
-    console.log("=>(HELLO)<=",err);
-    return res.status(404).json({
-      success: false,
-      message: err.message,
-    });
+    return res.status(500).json({ success: false, message: err.message });
   }
 };
 
-exports.authAdmin = async (req, res, next) => {
-  try {
-    if (req.user.role !== "admin") {
-      return res.status(401).json({
-        success: false,
-        message: "This route is only for admin users",
-      });
-    }
-    next();
-  } catch (err) {
-    return res.status(404).json({
-      success: false,
-      message: err.message,
-    });
+exports.authAdmin = (req, res, next) => {
+  if (req.user.role !== "admin") {
+    return res.status(403).json({ success: false, message: "This route is only for admin users" });
   }
+  return next();
 };
 
-exports.authUsers = async (req, res, next) => {
-  try {
-    if (req.user.role !== "user") {
-      return res.status(401).json({
-        success: false,
-        message: "This route is only for users",
-      });
-    }
-    next();
-  } catch (err) {
-    return res.status(404).json({
-      success: false,
-      message: err.message,
-    });
+exports.authUsers = (req, res, next) => {
+  if (req.user.role !== "user") {
+    return res.status(403).json({ success: false, message: "This route is only for users" });
   }
+  return next();
 };

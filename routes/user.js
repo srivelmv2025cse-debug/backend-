@@ -5,10 +5,11 @@ const {
   blockUsers,
   deleteUsers,
 } = require("../controllers/userController");
+const { auth, authAdmin } = require("../middlewares/auth");
 const router = express.Router();
 
-router.post("/createUser", createUser);
-router.get("/getAllUsers", getAllUsers);
-router.post("/blockUser", blockUsers);
-router.delete("/deleteUser", deleteUsers);
+router.post("/createUser", auth, authAdmin, createUser);
+router.get("/getAllUsers", auth, authAdmin, getAllUsers);
+router.post("/blockUser", auth, authAdmin, blockUsers);
+router.delete("/deleteUser", auth, authAdmin, deleteUsers);
 module.exports = router;
